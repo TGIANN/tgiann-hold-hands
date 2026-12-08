@@ -1,0 +1,44 @@
+{
+  "records": {
+    "main": {
+      "commands": {
+        "active": true,
+        "names": [
+          "hand"
+        ]
+      },
+      "distances": {
+        "apart": 0.6,
+        "rejoin": 0.55,
+        "take": 1.6
+      },
+      "features": {
+        "arm": true
+      },
+      "hints": {
+        "menu": "always"
+      },
+      "ik": {
+        "blendIn": 250,
+        "blendOut": 300,
+        "flags": 1
+      },
+      "keys": {
+        "menu": "K",
+        "release": "X",
+        "take": "E"
+      },
+      "movement": {
+        "jump": false,
+        "sprint": false
+      },
+      "release": {
+        "offerTimeout": 30,
+        "rejoinDelay": 400,
+        "rejoinWindow": 6,
+        "weapon": true
+      }
+    }
+  },
+  "version": 1
+}
