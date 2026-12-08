@@ -2,7 +2,7 @@ fx_version "cerulean"
 games { "gta5", "gta5enhanced" }
 lua54 "yes"
 use_experimental_fxv2_oal "yes"
-version "1.0.1"
+version "1.0.2"
 
 dependencies {
     "/onesync",
