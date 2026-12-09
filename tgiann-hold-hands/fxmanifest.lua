@@ -2,12 +2,18 @@ fx_version "cerulean"
 games { "gta5", "gta5enhanced" }
 lua54 "yes"
 use_experimental_fxv2_oal "yes"
-version "1.0.2"
+version "1.0.3"
 
 dependencies {
     "/onesync",
     "ox_lib",
     "tgiann-lib",
+}
+
+-- the whole script is open source (GPL-3.0): the Portal copy stays readable like the GitHub one
+escrow_ignore {
+    "*.lua",
+    "**/*.lua",
 }
 
 files {
