@@ -25,6 +25,7 @@ end)
 RegisterNetEvent("onPlayerDropped", function(sid)
     if type(source) ~= "number" then return end
     Links:dropPlayer(sid)
+    ForgetPedSize(sid)
 end)
 
 -- players who already held hands when this client (or the resource) started

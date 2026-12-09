@@ -28,13 +28,33 @@ local function otherPlayer(src, value)
     if target and target ~= src then return target end
 end
 
+---A player's size: the size tgiann-ped-scale's server set (its export). The player state bag is one the client can
+---write: tgiann-ped-scale's own bag is read only while a version without the export runs (it writes a forged value
+---back a tick later), never with tgiann-ped-scale stopped; another scale script's bag (config) is read as it is,
+---within PedScaleOf's limits
+---@param src integer
+---@param exported boolean tgiann-ped-scale answers GetPlayerScale
+---@return vector2
+local function sizeOf(src, exported)
+    if exported then return PedScaleOf(exports["tgiann-ped-scale"]:GetPlayerScale(src)) end
+    if PED_SCALE_BAG == PED_SCALE_DEFAULT_BAG and not IsResourceStarted("tgiann-ped-scale") then return PedScaleOf(nil) end
+    return PedScaleOf(Player(src).state[PED_SCALE_BAG])
+end
+
+---Two players' feet are within `distance` of each other: the distance is for two of normal size, times their mean width
+---(a ped scale script draws players bigger or smaller, the clients measure the same way), plus TAKE_SLACK. A ped's
+---origin stands as high over its feet as the ped is tall (also while it walks, as the server sees it)
 ---@param a integer
 ---@param b integer
----@return number
-local function pedDistance(a, b)
+---@param distance number
+---@return boolean
+local function within(a, b, distance)
     local pa, pb = GetPlayerPed(tostring(a)), GetPlayerPed(tostring(b))
-    if pa == 0 or pb == 0 then return math.huge end
-    return #(GetEntityCoords(pa) - GetEntityCoords(pb))
+    if pa == 0 or pb == 0 then return false end
+    local exported = HasExport("tgiann-ped-scale", "GetPlayerScale")
+    local sa, sb = sizeOf(a, exported), sizeOf(b, exported)
+    local feet = (GetEntityCoords(pa) - vector3(0.0, 0.0, sa.y)) - (GetEntityCoords(pb) - vector3(0.0, 0.0, sb.y))
+    return #feet <= distance * (sa.x + sb.x) * 0.5 + TAKE_SLACK
 end
 
 ---The player's ped can hold a hand: in the world, alive and out of a vehicle (the client checks more, this stops a
@@ -144,7 +164,7 @@ lib.callback.register("tgiann-hold-hands:take", function(src, target, theirHand,
     end
 
     if not free(src) or not free(target) then return { ok = false } end
-    if not sameBucket(src, target) or pedDistance(src, target) > config.hands.take + TAKE_SLACK then
+    if not sameBucket(src, target) or not within(src, target, config.hands.take) then
         return { ok = false, err = LinkError.TOO_FAR }
     end
 
@@ -170,7 +190,8 @@ RegisterNetEvent("tgiann-hold-hands:near", function(target)
     target = otherPlayer(src, target)
     if not target then return end
     if not HandsCooldowns:ready(src, "near", 300) then return end
-    if pedDistance(src, target) > config.hands.rejoin + TAKE_SLACK then return end
+    if not Hands:pendingWith(src, target) then return end
+    if not within(src, target, config.hands.rejoin) then return end
     Hands:refresh(src, target, config.hands.rejoinWindow * 1000)
 end)
 
@@ -184,7 +205,7 @@ RegisterNetEvent("tgiann-hold-hands:rejoin", function(target, myHand, theirHand)
     if Hands:slot(src, myHand) or Hands:slot(target, theirHand) then return end
     if not sameBucket(src, target) then return end
     if not free(src) or not free(target) then return end
-    if pedDistance(src, target) > config.hands.rejoin + TAKE_SLACK then return end
+    if not within(src, target, config.hands.rejoin) then return end
     -- (read before link: taking hold forgets the pending pair)
     local arm = Hands:pendingArm(src, target)
     Hands:link(src, myHand, target, theirHand, config.hands.armInArm and arm or nil)

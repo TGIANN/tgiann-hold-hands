@@ -101,15 +101,16 @@ end
 ---@param ped integer
 ---@param hand Hand the hand it holds with
 ---@param partner integer
----@param f vector3 the ped's forward vector
-function ArmPose.scrub(ped, hand, partner, f)
+---@param f vector3 the ped's forward vector, one metre long
+---@param width number the ped's size.x (PedSize): the timeline is in metres at normal size
+function ArmPose.scrub(ped, hand, partner, f, width)
     local clip = CLIP_OF[hand]
     if not IsEntityPlayingAnim(ped, DICT, clip, 3) then
         phases[ped] = nil
         return
     end
     local to = GetEntityCoords(partner) - GetEntityCoords(ped)
-    local ahead = to.x * f.x + to.y * f.y
+    local ahead = (to.x * f.x + to.y * f.y) / width
     -- (just under 1: the end of a looped clip may wrap to its start)
     local target = math.min(math.max((ahead - SCRUB.behind) / (SCRUB.ahead - SCRUB.behind), 0.0), 0.999)
     local last = phases[ped]

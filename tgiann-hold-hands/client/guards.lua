@@ -38,14 +38,18 @@ local ARM_REACH <const> = 0.5
 
 Guards = {}
 
----Wrist to wrist: my hand and theirs (hand bones)
+---Wrist to wrist: my hand and theirs (hand bones) across, and the step between the two's feet up or down. Not the
+---wrists' own height: a bone read gives the hand where the clip holds it, before the IK brings the two together, and
+---one drawn taller holds it higher (by more than `apart` with one twice the other's height)
 ---@param me integer
 ---@param myHand Hand
 ---@param ped integer
 ---@param theirHand Hand
 ---@return number
 local function handGap(me, myHand, ped, theirHand)
-    return #(GetPedBoneCoords(me, HAND_BONE[myHand], 0.0, 0.0, 0.0) - GetPedBoneCoords(ped, HAND_BONE[theirHand], 0.0, 0.0, 0.0))
+    local across = (BoneAt(me, HAND_BONE[myHand]) - BoneAt(ped, HAND_BONE[theirHand])).xy
+    local step = PedFrame(me).base.z - PedFrame(ped).base.z
+    return math.sqrt(across.x * across.x + across.y * across.y + step * step)
 end
 
 ---Side by side: the gap between my hand's and their hand's arm targets (HandsGrip.sideGap). Worked out from the end
@@ -59,8 +63,8 @@ end
 local function targetGap(me, myHand, ped, sid, theirHand)
     local a, ha, b, hb = me, myHand, ped, theirHand
     if sid < cache.serverId then a, ha, b, hb = ped, theirHand, me, myHand end
-    return HandsGrip.sideGap(GetPedBoneCoords(a, SHOULDER_BONE[ha], 0.0, 0.0, 0.0), GetEntityForwardVector(a), HAND_SIDE[ha],
-        GetPedBoneCoords(b, SHOULDER_BONE[hb], 0.0, 0.0, 0.0), GetEntityForwardVector(b), HAND_SIDE[hb])
+    return HandsGrip.sideGap(BoneAt(a, SHOULDER_BONE[ha]), PedForward(a), HAND_SIDE[ha], BoneAt(b, SHOULDER_BONE[hb]),
+        PedForward(b), HAND_SIDE[hb], PedSize(a), PedSize(b))
 end
 
 ---Arm in arm: from the taker's shoulder to the point on the giver's forearm its hand goes to
@@ -69,11 +73,11 @@ end
 ---@param ped integer the partner
 ---@param theirHand Hand
 ---@param role ArmRole mine
----@return number
+---@return number # in the taker's size: metres at normal size
 local function armReach(me, myHand, ped, theirHand, role)
     local giver, gh, taker, th = me, myHand, ped, theirHand
     if role == ArmRole.TAKE then giver, gh, taker, th = ped, theirHand, me, myHand end
-    return #(ArmContact(giver, gh) - GetPedBoneCoords(taker, SHOULDER_BONE[th], 0.0, 0.0, 0.0))
+    return HandsGrip.normalLength(ArmContact(giver, gh) - BoneAt(taker, SHOULDER_BONE[th]), PedSize(taker))
 end
 
 ---@type table<Hand, integer> my hand -> when its partner went missing
@@ -128,9 +132,11 @@ local function checkHeld(s, me, now)
         elseif ped ~= 0 and now - since.at >= SETTLE_MS then
             local gap = handGap(me, hand, ped, slot.h)
             local loose = Follow.loose(slot.s)
-            local limit = s.apart + (loose and FOLLOW_SLACK or 0.0)
+            -- (the slack for one walking along a step late stays in metres: walking speed does not change with size)
+            local size = PairWidth(me, ped)
+            local limit = s.apart * size + (loose and FOLLOW_SLACK or 0.0)
             -- (as render.lua: two facing each other with one hand left of a face to face hold are not side by side)
-            local sideBySide = Links:facePartner() ~= slot.s and not TurnedAway[slot.s] and HandsGrip.sameWay(GetEntityForwardVector(me), GetEntityForwardVector(ped))
+            local sideBySide = Links:facePartner() ~= slot.s and not TurnedAway[slot.s] and HandsGrip.sameWay(PedForward(me), PedForward(ped))
             local reach, held
             if slot.m and not TurnedAway[slot.s] then
                 -- arm in arm: the wrists are not side by side, the taker's hand must reach the giver's forearm
@@ -138,7 +144,7 @@ local function checkHeld(s, me, now)
                 held = gap <= limit and reach <= ARM_REACH + (loose and TARGET_SLACK or 0.0)
             else
                 reach = sideBySide and targetGap(me, hand, ped, slot.s, slot.h) or 0.0
-                held = gap <= limit and reach <= TARGET_GAP + (loose and TARGET_SLACK or 0.0)
+                held = gap <= limit and reach <= TARGET_GAP * size + (loose and TARGET_SLACK or 0.0)
             end
             if held then
                 apartSince[hand] = nil
@@ -159,7 +165,7 @@ end
 local function checkPending(s, me, now)
     local pending = Links:myPending()
     local seen = {}
-    local pos, fwd = GetEntityCoords(me), GetEntityForwardVector(me)
+    local pos, fwd = GetEntityCoords(me), PedForward(me)
     for i = 1, #pending do
         local sid = pending[i]
         seen[sid] = true
@@ -171,11 +177,12 @@ local function checkPending(s, me, now)
             -- hands are close, whichever way the two look (the one walking along turns round once the partner walks)
             local theirPos = GetEntityCoords(ped)
             local to = theirPos - pos
+            local size = PairWidth(me, ped)
             mine = HandsGrip.sideOf(pos, fwd, theirPos)
             theirs = OTHER_HAND[mine]
             close = not Links:mySlot(mine) and not Links:holds(sid, theirs)
-                and handGap(me, mine, ped, theirs) <= s.rejoin
-                and math.abs(to.x * fwd.y - to.y * fwd.x) >= REJOIN_SIDE
+                and handGap(me, mine, ped, theirs) <= s.rejoin * size
+                and math.abs(to.x * fwd.y - to.y * fwd.x) >= REJOIN_SIDE * size
         end
         facing[sid] = mine and { mine = mine, theirs = theirs } or nil
         if not close then

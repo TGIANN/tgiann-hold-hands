@@ -25,11 +25,11 @@ local function stepToHold(ped, partner, theirs)
     local heading = GetEntityHeading(partner)
     local spot
     if theirs == Offer.BOTH then
-        spot = GetOffsetFromEntityInWorldCoords(partner, 0.0, FACE_GAP, 0.0)
+        spot = StandPoint(partner) + PedForward(partner) * (FACE_GAP * PairWidth(ped, partner))
         heading = (heading + 180.0) % 360.0
     else
         local side = OFFER_HAND[theirs] == Hand.RIGHT and 1.0 or -1.0
-        spot = GetOffsetFromEntityInWorldCoords(partner, side * SIDE_GAP, 0.0, 0.0)
+        spot = Beside(partner, side * SideGap(ped, partner))
     end
     TaskGoStraightToCoord(ped, spot.x, spot.y, spot.z, 1.0, STEP_MS, heading, 0.1)
 end
@@ -53,6 +53,8 @@ function Actions.canHold()
     local ped = cache.ped
     -- (tgiann-emotes hands up sets the handsup state)
     if ClientState.dead or cache.vehicle or LocalPlayer.state.handsup then return false end
+    -- attached by another script to something drawn at another size (a carry, a seat): the ped is drawn at that size
+    if PedSize(ped) ~= PedScale(ped) and GetEntityAttachedTo(ped) ~= Follow.lockedTo() then return false end
     return not (IsPedRagdoll(ped) or IsPedFalling(ped) or IsPedSwimming(ped) or IsPedClimbing(ped))
 end
 
@@ -67,7 +69,7 @@ local function autoOffer()
     local pos = GetEntityCoords(me)
     local _, person, at = lib.getClosestPlayer(pos, SIDE_LOOKUP_RANGE, false)
     if not person then return DEFAULT_HAND end
-    return HandsGrip.sideOf(pos, GetEntityForwardVector(me), at)
+    return HandsGrip.sideOf(pos, PedForward(me), at)
 end
 
 ---Holds a hand out (or lowers it when the same one is already out)

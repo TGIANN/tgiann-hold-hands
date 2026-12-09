@@ -43,7 +43,7 @@ local function entries()
     -- nothing). Face to face (both hands of one partner) has no other way.
     if holding and Links:facePartner() == nil then
         for _, hand in ipairs({ Hand.RIGHT, Hand.LEFT }) do
-            local slot = hand == Hand.RIGHT and r or l
+            local slot = Links:mySlot(hand)
             if slot then
                 local group = hand == Hand.RIGHT and "MENU_GROUP_RIGHT" or "MENU_GROUP_LEFT"
                 add(group, "MENU_MODE_HAND", "hand:" .. hand, slot.m == nil)

@@ -1,9 +1,6 @@
 -- Draws every pair and every held out hand with arm IK, each frame, while there is something to draw. IK is local to
 -- each client: every client that sees a pair aims both arms itself, so nothing about the arms goes over the network.
 
-local GetPedBoneCoords = GetPedBoneCoords
-local GetEntityForwardVector = GetEntityForwardVector
-local GetOffsetFromEntityInWorldCoords = GetOffsetFromEntityInWorldCoords
 local GetEntityCoords = GetEntityCoords
 local DoesEntityExist = DoesEntityExist
 local SetIkTarget = SetIkTarget
@@ -32,9 +29,10 @@ local away = {}
 
 ---@param ped integer
 ---@param hand Hand
----@param target vector3
+---@param target vector3 where the hand is to be drawn
 ---@param ik HandsIkSettings
 local function aimArm(ped, hand, target, ik)
+    target = IkTarget(ped, target)
     SetIkTarget(ped, IK_ARM[hand], 0, -1, target.x, target.y, target.z, ik.flags, ik.blendIn, ik.blendOut)
 end
 
@@ -73,7 +71,8 @@ local function drawLink(link, s)
     local pa, pb = link.a.ped, link.b.ped
     if pa == 0 or pb == 0 or not DoesEntityExist(pa) or not DoesEntityExist(pb) then return end
     local ha, hb = link.a.hand, link.b.hand
-    local fa, fb = GetEntityForwardVector(pa), GetEntityForwardVector(pb)
+    local fra, frb = PedFrame(pa), PedFrame(pb)
+    local fa, fb = fra.f, frb.f
 
     if not link.faceToFace then
         local dot = fa.x * fb.x + fa.y * fb.y
@@ -84,22 +83,23 @@ local function drawLink(link, s)
         if turned then return end
     end
     if link.armGiver then return drawArm(link, s) end
-    local sa = GetPedBoneCoords(pa, SHOULDER[ha], 0.0, 0.0, 0.0)
-    local sb = GetPedBoneCoords(pb, SHOULDER[hb], 0.0, 0.0, 0.0)
+    local sa = BoneAt(pa, SHOULDER[ha])
+    local sb = BoneAt(pb, SHOULDER[hb])
+    local ka, kb = fra.size, frb.size
 
     local ta, tb
     if link.faceToFace then
         -- the face to face clips (hold_ff_a / hold_ff_b): a is the one who holds the other's hands
-        ta, tb = grip.faceTargets(sa, sb, fa, ha)
-        ta = grip.clampReach(sa, fa, SIDE[ha], ta)
-        tb = grip.clampReach(sb, fb, SIDE[hb], tb)
+        ta, tb = grip.faceTargets(sa, sb, fa, ha, (ka + kb) * 0.5)
+        ta = grip.clampReach(sa, fa, SIDE[ha], ta, false, ka)
+        tb = grip.clampReach(sb, fb, SIDE[hb], tb, false, kb)
     else
         -- side by side (a one hand hold reaches here only while the two look less than AWAY_DEG apart). The clip is
         -- pinned also while the IK waits, or it plays through its timeline; both wrists are IK targets set the way the
         -- clips hold them, neither is read back from a bone (a bone read gives the hand before the IK)
-        ArmPose.scrub(pa, ha, pb, fa)
-        ArmPose.scrub(pb, hb, pa, fb)
-        ta, tb = grip.sideTargets(grip.sidePoint(sa, sb, fa, fb), sa, fa, SIDE[ha], sb, fb, SIDE[hb])
+        ArmPose.scrub(pa, ha, pb, fa, ka.x)
+        ArmPose.scrub(pb, hb, pa, fb, kb.x)
+        ta, tb = grip.sideTargets(grip.sidePoint(sa, sb, fa, fb, ka, kb), sa, fa, SIDE[ha], sb, fb, SIDE[hb], ka, kb)
     end
     aimArm(pa, ha, ta, s.ik)
     aimArm(pb, hb, tb, s.ik)
@@ -110,8 +110,8 @@ local function drawLink(link, s)
         debugPoint(tb, 54, 159, 255)
         debugLine(sa, ta, 54, 255, 159)
         debugLine(sb, tb, 54, 159, 255)
-        debugLine(ta, GetPedBoneCoords(pa, HAND_BONE[ha], 0.0, 0.0, 0.0), 255, 90, 90)
-        debugLine(tb, GetPedBoneCoords(pb, HAND_BONE[hb], 0.0, 0.0, 0.0), 255, 90, 90)
+        debugLine(ta, BoneAt(pa, HAND_BONE[ha]), 255, 90, 90)
+        debugLine(tb, BoneAt(pb, HAND_BONE[hb]), 255, 90, 90)
     end
 end
 
@@ -122,16 +122,18 @@ end
 ---@param now integer
 ---@return vector3
 local function offerTarget(ped, hand, both, now)
-    local shoulder = GetPedBoneCoords(ped, SHOULDER[hand], 0.0, 0.0, 0.0)
+    local shoulder = BoneAt(ped, SHOULDER[hand])
     local side = SIDE[hand]
+    local fr = PedFrame(ped)
+    local width, height = fr.size.x, fr.size.y
     -- a slow small sway, so a held out hand looks alive
-    local sway = sin(now / 700.0 + side) * 0.012
+    local sway = sin(now / 700.0 + side) * 0.012 * height
     if both then
-        local base = GetOffsetFromEntityInWorldCoords(ped, side * 0.17, 0.42, 0.0)
-        return vector3(base.x, base.y, shoulder.z - 0.3 + sway)
+        local base = fr.base + (fr.r * (side * 0.17) + fr.f * 0.42) * width
+        return vector3(base.x, base.y, shoulder.z - 0.3 * height + sway)
     end
-    local base = GetOffsetFromEntityInWorldCoords(ped, side * 0.4, 0.26, 0.0)
-    return vector3(base.x, base.y, shoulder.z - 0.38 + sway)
+    local base = fr.base + (fr.r * (side * 0.4) + fr.f * 0.26) * width
+    return vector3(base.x, base.y, shoulder.z - 0.38 * height + sway)
 end
 
 ---@param ped integer
@@ -142,7 +144,7 @@ end
 local function offerArm(ped, hand, both, now, s)
     local target = offerTarget(ped, hand, both, now)
     aimArm(ped, hand, target, s.ik)
-    if config.debug then debugLine(GetPedBoneCoords(ped, SHOULDER[hand], 0.0, 0.0, 0.0), target, 255, 220, 60) end
+    if config.debug then debugLine(BoneAt(ped, SHOULDER[hand]), target, 255, 220, 60) end
 end
 
 ---@param offer HandOffer
@@ -189,8 +191,8 @@ local function drawRejoinRings(s, now)
                 data = { progress = (untilAt - now) / max(Links.rejoinLength[sid] or 1, 1), mode = "wait", size = 2.4 }
             end
             ringsShown[sid] = now
-            tgiLibExports:UiDrawProgress3D(GetPedBoneCoords(me, HAND_BONE[hands.mine], 0.0, 0.0, 0.0), data, "rejoin_me_" .. sid)
-            tgiLibExports:UiDrawProgress3D(GetPedBoneCoords(ped, HAND_BONE[hands.theirs], 0.0, 0.0, 0.0), data, "rejoin_them_" .. sid)
+            tgiLibExports:UiDrawProgress3D(BoneAt(me, HAND_BONE[hands.mine]), data, "rejoin_me_" .. sid)
+            tgiLibExports:UiDrawProgress3D(BoneAt(ped, HAND_BONE[hands.theirs]), data, "rejoin_them_" .. sid)
         end
     end
 end
@@ -218,8 +220,8 @@ local function drawJoinPulse(now)
     local ped = PedOfServerId(pulse.sid)
     if ped == 0 then return end
     local data = { progress = 1.0, mode = "done" }
-    tgiLibExports:UiDrawProgress3D(GetPedBoneCoords(cache.ped, HAND_BONE[pulse.mine], 0.0, 0.0, 0.0), data, "rejoin_me_" .. pulse.sid)
-    tgiLibExports:UiDrawProgress3D(GetPedBoneCoords(ped, HAND_BONE[pulse.theirs], 0.0, 0.0, 0.0), data, "rejoin_them_" .. pulse.sid)
+    tgiLibExports:UiDrawProgress3D(BoneAt(cache.ped, HAND_BONE[pulse.mine]), data, "rejoin_me_" .. pulse.sid)
+    tgiLibExports:UiDrawProgress3D(BoneAt(ped, HAND_BONE[pulse.theirs]), data, "rejoin_them_" .. pulse.sid)
 end
 
 local running = false

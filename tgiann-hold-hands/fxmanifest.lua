@@ -2,7 +2,7 @@ fx_version "cerulean"
 games { "gta5", "gta5enhanced" }
 lua54 "yes"
 use_experimental_fxv2_oal "yes"
-version "1.0.3"
+version "1.1.0"
 
 dependencies {
     "/onesync",
@@ -25,6 +25,7 @@ files {
 shared_scripts {
     "@ox_lib/init.lua",
     "@tgiann-lib/init.lua",
+    "@tgiann-lib/lib/resources.lua",
     "configs/config.lua",
     "languages/*.lua",
     "shared/enum.lua",

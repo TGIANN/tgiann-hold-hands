@@ -1,8 +1,6 @@
 -- "Take hand" over the closest held out hand in reach, while the local player has a free hand for it. The hand is
 -- picked a few times a second (tick, with the customer hook), only the text is drawn every frame.
 
-local GetEntityCoords = GetEntityCoords
-local GetPedBoneCoords = GetPedBoneCoords
 local DoesEntityExist = DoesEntityExist
 
 ---@class HandPromptTarget
@@ -71,12 +69,12 @@ function Prompt.tick(s)
     if #offers == 0 or not Actions.canHold() then return end
 
     local me = cache.ped
-    local myPos = GetEntityCoords(me)
+    -- (in the two's mean width: bigger peds reach further)
     local best, bestDist = nil, s.take
     for i = 1, #offers do
         local offer = offers[i]
         if offer.ped ~= me and offer.ped ~= 0 and DoesEntityExist(offer.ped) then
-            local d = #(GetEntityCoords(offer.ped) - myPos)
+            local d = PairDistance(offer.ped, me)
             if d <= bestDist then
                 best, bestDist = offer, d
             end
@@ -99,8 +97,8 @@ function Prompt.frame(s, now)
     if best.ped == 0 or not DoesEntityExist(best.ped) then return end
 
     local hand = OFFER_HAND[theirs] or Hand.RIGHT
-    local at = GetPedBoneCoords(best.ped, HAND_BONE[hand], 0.0, 0.0, 0.0)
-    if theirs == Offer.BOTH then at = (at + GetPedBoneCoords(best.ped, HAND_BONE[Hand.LEFT], 0.0, 0.0, 0.0)) * 0.5 end
+    local at = BoneAt(best.ped, HAND_BONE[hand])
+    if theirs == Offer.BOTH then at = (at + BoneAt(best.ped, HAND_BONE[Hand.LEFT])) * 0.5 end
     row[1] = keyLabel(s.keys.take, now)
     row[2] = mine == Offer.BOTH and t("PROMPT_TAKE_BOTH") or ARM_OFFERS[theirs] and t("PROMPT_TAKE_ARM") or t("PROMPT_TAKE")
     tgiLibExports:uiDrawText3D(vector3(at.x, at.y, at.z + 0.12), drawData, "take")

@@ -33,6 +33,25 @@ function t(msg, ...)
     return langText
 end
 
+-- the player state bag a ped scale script writes the player's size to (a config.lua kept from an older version has none)
+PED_SCALE_DEFAULT_BAG = "tgiann:pedScale:weightHeight"
+PED_SCALE_BAG = config.pedScaleState or PED_SCALE_DEFAULT_BAG
+
+local NORMAL_SIZE <const> = vector2(1.0, 1.0)
+
+---A player's size from the ped scale bag: x = across (height × weight), y = the height; 1.0 when there is none or it is
+---not a size, kept within what a ped scale script draws. A player can write their own bag (tgiann-ped-scale writes its
+---own value back a tick later): within these limits it can stretch the take and rejoin distances of its pairs
+---@param value any
+---@return vector2
+function PedScaleOf(value)
+    if type(value) ~= "table" then return NORMAL_SIZE end
+    local height, weight = tonumber(value.height) or 1.0, tonumber(value.weight) or 1.0
+    if height ~= height or weight ~= weight then return NORMAL_SIZE end
+    height, weight = math.min(math.max(height, 0.3), 2.0), math.min(math.max(weight, 0.5), 1.5)
+    return vector2(height * weight, height)
+end
+
 ---@param ... any
 function DebugPrint(...)
     if not config.debug then return end

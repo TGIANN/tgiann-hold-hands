@@ -23,7 +23,7 @@ local RESTART_MS <const> = 300
 local START_AHEAD <const> = 0.1
 -- a hand let go while walking along (or the loop stopping in between, the server clears the hand before the pending
 -- one arrives): walking along goes on with the same partner when it was within RESUME_MS, while the two may take hands
--- again, up to PENDING_REACH between the peds
+-- again, up to PENDING_REACH between the peds (in their mean width, PairDistance)
 local RESUME_MS <const> = 1000
 local PENDING_REACH <const> = 2.5
 
@@ -80,17 +80,18 @@ local GAIT_MS <const> = 250
 -- Arm in arm: the taker's hand
 -- has about 0.2 m of slack on the giver's forearm, less than the two see each other late. The one walked along is
 -- attached to the partner's ped instead (every client then draws the two together), easing over LOCK_EASE_S from where
--- it stood to SIDE_GAP at their side, facing their way, and plays the generic walk / run / sprint of the partner's
--- gait; its own movement keys do nothing until the partner stands (it leaves by the menu or the release key)
--- A movement key still frees the one walked along (it agreed to hold a hand, the arm may have been the partner's
--- choice). The lock is only made, and kept, while nothing stands between the partner and the spot beside them
+-- it stood to SIDE_GAP at their side, facing their way. Its legs walk in place by the same simulated input at the
+-- partner's gait (the ped's own locomotion: a played walk clip slid and swayed against the partner's pace); its sprint,
+-- jump and move controls do nothing, but a movement key read raw still frees the one walked along (it agreed to hold a
+-- hand, the arm may have been the partner's choice). The lock is only made, and kept, while nothing stands between the partner and the spot beside them
 -- (LOCK_ROOM past it for the body) and there is ground under it (client/place.lua); a partner that moves more than
--- LOCK_JUMP in one frame (a teleport) leaves the one walked along where it was
+-- LOCK_JUMP in one frame (a teleport) leaves the one walked along where it was. Only two of the same size lock: a ped
+-- attached to one another script draws bigger or smaller is drawn at the parent's size, whatever its own
 local LOCK_EASE_MS <const> = 400
 local LOCK_KEYS <const> = { 21, 22, 30, 31, 32, 33, 34, 35 } -- sprint, jump, move
-local LOCK_BLEND <const> = 4.0
 local LOCK_ROOM <const> = 0.35
 local LOCK_JUMP <const> = 2.0
+local MOTION_IDLE <const> = joaat("MotionState_Idle")
 
 -- Stopping. The partner's ped stood (neither walking nor running) STOP_MS: stop at once, wherever I am (a walking
 -- partner read not walking for ~200 ms once). Stopped further than STEP_BACK off the spot beside them: one step back to
@@ -115,7 +116,7 @@ Follow = {}
 ---@field sid integer the partner's server id
 ---@field hand Hand my hand that holds them
 ---@field ped integer the partner's ped
----@field side number SIDE_GAP to their right (+) or left (-)
+---@field side number SideGap metres to their right (+) or left (-)
 ---@field mode "keep"|"hurry"|"wait"
 ---@field partnerSpeed number smoothed, along their facing
 ---@field partnerTurn number their turn rate, degrees a second (left +), smoothed
@@ -124,7 +125,6 @@ Follow = {}
 ---@field heading? number the heading now (eased)
 ---@field stillSince? integer since when the partner's ped stands
 ---@field lock? FollowLock arm in arm: attached to the partner
----@field walkClip? string arm in arm: the gait clip playing on the attached ped
 ---@field lockTryAt? integer arm in arm: when the lock was last tried
 
 ---@class FollowLock
@@ -175,6 +175,13 @@ local function moving(ped)
     return IsPedWalking(ped) or IsPedRunning(ped) or IsPedSprinting(ped)
 end
 
+---A partner walking whom I may walk along with: not one attached to me (arm in arm), whose legs walk with mine
+---@param ped integer
+---@return boolean
+local function leads(ped)
+    return moving(ped) and GetEntityAttachedTo(ped) ~= cache.ped
+end
+
 ---@param ped integer
 ---@return boolean
 local function running(ped)
@@ -214,23 +221,6 @@ end
 ---@type { sid: integer, hand: Hand, side: number, at: integer }|nil the partner of the last walk along, and when it stopped
 local lastLead = nil
 
----@return string the generic gait dictionary of the local ped
-local function gaitDict()
-    return IsPedMale(cache.ped) and "move_m@generic" or "move_f@generic"
-end
-
----Arm in arm: the gait clip that matches the partner's ped (nil standing)
----@param f FollowState
----@param clip string|nil
-local function setGait(f, clip)
-    if clip == f.walkClip then return end
-    local dict = gaitDict()
-    if f.walkClip then StopAnimTask(cache.ped, dict, f.walkClip, LOCK_BLEND) end
-    f.walkClip = clip
-    if not clip then return end
-    lib.playAnim(cache.ped, dict, clip, LOCK_BLEND, LOCK_BLEND, -1, 1)
-end
-
 ---The partner's ped does something the lock must not ride along with
 ---@param ped integer
 ---@return boolean
@@ -243,20 +233,21 @@ end
 ---@param f FollowState
 ---@return boolean
 local function roomBeside(f)
-    local from = GetEntityCoords(f.ped)
-    local spot = GetOffsetFromEntityInWorldCoords(f.ped, f.side, 0.0, 0.0)
-    local past = GetOffsetFromEntityInWorldCoords(f.ped, f.side + (f.side > 0.0 and LOCK_ROOM or -LOCK_ROOM), 0.0, 0.0)
+    local from = StandPoint(f.ped)
+    local spot = Beside(f.ped, f.side)
+    local room = LOCK_ROOM * PedSize(cache.ped).x
+    local past = Beside(f.ped, f.side + (f.side > 0.0 and room or -room))
     if not Place.clear(from, past) or not Place.ground(spot) then return false end
-    return f.lock ~= nil or Place.clear(GetEntityCoords(cache.ped), spot)
+    return f.lock ~= nil or Place.clear(StandPoint(cache.ped), spot)
 end
 
 ---Arm in arm: attach to the partner from where the local ped stands now (the offset eases in, driveLocked); false when
----it may not be (busy, no room beside them, either ped already attached to something)
+---it may not be (busy, the two drawn at different sizes, no room beside them, either ped already attached to something)
 ---@param f FollowState
 ---@return boolean
 local function lock(f)
     local ped = cache.ped
-    if partnerBusy(f.ped) or IsEntityAttached(ped) or not roomBeside(f) then return false end
+    if partnerBusy(f.ped) or IsEntityAttached(ped) or PedScale(ped) ~= PedScale(f.ped) or not roomBeside(f) then return false end
     local me = GetEntityCoords(ped)
     local rot = headingDiff(GetEntityHeading(ped), GetEntityHeading(f.ped))
     f.lock = { from = GetOffsetFromEntityGivenWorldCoords(f.ped, me.x, me.y, me.z), rot = rot, at = GetGameTimer(), settled = false, ped = ped, last = me, partnerAt = GetEntityCoords(f.ped) }
@@ -266,15 +257,20 @@ end
 
 ---@param f FollowState
 ---@param back? vector3 put the ped back here (the partner jumped away)
-local function unlock(f, back)
+---@param ends? boolean walking along ends here (not a switch to the hand mid walk)
+local function unlock(f, back, ends)
     local l = f.lock
     if not l then return end
     f.lock = nil
     -- the walk resumes from fresh readings (the locked frames did not keep them)
     f.partnerHeading, f.heading, f.partnerTurn = nil, nil, 0.0
-    setGait(f, nil)
     -- (only the attachment the lock made: not one another script made since)
-    if DoesEntityExist(l.ped) and GetEntityAttachedTo(l.ped) == f.ped then DetachEntity(l.ped, true, false) end
+    if DoesEntityExist(l.ped) and GetEntityAttachedTo(l.ped) == f.ped then
+        -- the walk ends with the partner standing: the legs stop at once (input stops only ~100 ms before the stop
+        -- lets go, so the walk's stop steps would carry the ped on once it is free)
+        if ends and not moving(f.ped) then ForcePedMotionState(l.ped, MOTION_IDLE, false, 0, false) end
+        DetachEntity(l.ped, true, false)
+    end
     if back then SetEntityCoordsNoOffset(l.ped, back.x, back.y, back.z, false, false, false) end
 end
 
@@ -301,15 +297,19 @@ local function driveLocked(f, now)
     if not l.settled then
         local t = math.min((now - l.at) / LOCK_EASE_MS, 1.0)
         t = t * t * (3.0 - 2.0 * t)
-        local off = l.from + (vector3(f.side, 0.0, 0.0) - l.from) * t
-        AttachEntityToEntity(cache.ped, f.ped, 0, off.x, off.y, off.z, 0.0, 0.0, l.rot * (1.0 - t), false, false, false, false, 2, true)
+        -- (an attach offset grows with a partner another script draws bigger or smaller)
+        local off = l.from + (vector3(f.side / PedSize(f.ped).x, 0.0, 0.0) - l.from) * t
+        -- to the partner's entity, not a bone: bone 0 is the root the walk turns and rolls every step, and at this
+        -- distance it swung the ped 0.25 m back and forth, 0.15 m up and down and 10 degrees round
+        AttachEntityToEntity(cache.ped, f.ped, -1, off.x, off.y, off.z, 0.0, 0.0, l.rot * (1.0 - t), false, false, false, false, 2, true)
         if t >= 1.0 then l.settled = true end
     end
     l.last = GetEntityCoords(cache.ped)
-    -- (a remote walking ped reads standing for ~200 ms at times: the gait stays until walking along stops)
+    -- the legs walk in place at the partner's gait, the way the ped faces (the attachment turns it); a partner that
+    -- stands gets no input (GAIT_MS outlasts the ~200 ms a remote walking ped reads standing at times)
     local ped = f.ped
-    local clip = IsPedSprinting(ped) and "sprint" or (IsPedRunning(ped) and "run") or (IsPedWalking(ped) and "walk") or nil
-    if clip then setGait(f, clip) end
+    local pace = IsPedSprinting(ped) and SPRINT or (IsPedRunning(ped) and RUN) or (IsPedWalking(ped) and WALK) or nil
+    if pace then SimulatePlayerInputGait(cache.playerId, pace, GAIT_MS, GetEntityHeading(cache.ped), false, false) end
 end
 
 ---Walking along may go on with this hand: still held by the partner, or let go while the two may take hands again and
@@ -319,7 +319,7 @@ end
 ---@return boolean
 local function handOn(f, slot)
     if slot then return slot.s == f.sid end
-    return Links:pendingWith(f.sid) and #(GetEntityCoords(f.ped) - GetEntityCoords(cache.ped)) <= PENDING_REACH
+    return Links:pendingWith(f.sid) and PairDistance(f.ped, cache.ped) <= PENDING_REACH
 end
 
 ---Ends walking along (the ped and its arm clip are left as they are)
@@ -329,7 +329,7 @@ function Follow.stop(letGo, back)
     local f = following
     if not f then return end
     following = nil
-    unlock(f, back)
+    unlock(f, back, true)
     stoppedAt = GetGameTimer()
     -- (not after my own key, a stop of the partner, a step to another hand: those stay stopped)
     lastLead = letGo and { sid = f.sid, hand = f.hand, side = f.side, at = stoppedAt } or nil
@@ -356,6 +356,12 @@ function Follow.active()
     return following ~= nil
 end
 
+---The partner's ped the local ped is attached to arm in arm, 0 when not locked
+---@return integer
+function Follow.lockedTo()
+    return following ~= nil and following.lock ~= nil and following.ped or 0
+end
+
 ---May the local player be walked along now (nothing else holds the ped)
 ---@return boolean
 local function free()
@@ -378,11 +384,11 @@ local function leader(now)
     for _, hand in ipairs(HANDS) do
         local slot = slotOf(r, l, hand)
         local ped = slot and PedOfServerId(slot.s) or 0
-        if slot and ped ~= 0 and moving(ped) and not followsMe[slot.s]
+        if slot and ped ~= 0 and leads(ped) and not followsMe[slot.s]
             and now - (heldSince[slot.s] or now) >= SETTLE_MS and now - (quietFrom[slot.s] or 0) >= QUIET_MS then
             -- I hold their slot.h hand: I am on that side of them
-            local side = HAND_SIDE[slot.h] * SIDE_GAP
-            local spot, fwd = GetOffsetFromEntityInWorldCoords(ped, side, 0.0, 0.0), GetEntityForwardVector(ped)
+            local side = HAND_SIDE[slot.h] * SideGap(cache.ped, ped)
+            local spot, fwd = Beside(ped, side), PedForward(ped)
             if (spot.x - myPos.x) * fwd.x + (spot.y - myPos.y) * fwd.y >= -START_AHEAD then
                 return { sid = slot.s, hand = hand, ped = ped, side = side }
             end
@@ -400,10 +406,10 @@ local function resumed(now)
     local last = lastLead
     if not last or now - last.at >= RESUME_MS or followsMe[last.sid] then return nil end
     local ped = PedOfServerId(last.sid)
-    if ped == 0 or not moving(ped) or #(GetEntityCoords(ped) - GetEntityCoords(cache.ped)) > PENDING_REACH then return nil end
+    if ped == 0 or not leads(ped) or PairDistance(ped, cache.ped) > PENDING_REACH then return nil end
     local r, l = sideSlots()
-    if r and r.s == last.sid then return { sid = last.sid, hand = Hand.RIGHT, ped = ped, side = HAND_SIDE[r.h] * SIDE_GAP } end
-    if l and l.s == last.sid then return { sid = last.sid, hand = Hand.LEFT, ped = ped, side = HAND_SIDE[l.h] * SIDE_GAP } end
+    if r and r.s == last.sid then return { sid = last.sid, hand = Hand.RIGHT, ped = ped, side = HAND_SIDE[r.h] * SideGap(cache.ped, ped) } end
+    if l and l.s == last.sid then return { sid = last.sid, hand = Hand.LEFT, ped = ped, side = HAND_SIDE[l.h] * SideGap(cache.ped, ped) } end
     if Links:mySlot(last.hand) or not Links:pendingWith(last.sid) then return nil end
     return { sid = last.sid, hand = last.hand, ped = ped, side = last.side }
 end
@@ -438,7 +444,7 @@ local function drive(now)
         unlock(f)
     end
     local me = GetEntityCoords(cache.ped)
-    local fwd = GetEntityForwardVector(f.ped)
+    local fwd = PedForward(f.ped)
     local pos = GetEntityCoords(f.ped)
     local vp, vm = GetEntityVelocity(f.ped), GetEntityVelocity(cache.ped)
     local dt = GetFrameTime()
@@ -463,7 +469,8 @@ local function drive(now)
     local dir = cur + (sideDir - cur) * (SWING + (1.0 - SWING) * straight)
     dir = #dir > 0.05 and dir / #dir or sideDir
     local trail = TRAIL * straight
-    local spot = vector3(pos.x + dir.x * SIDE_GAP - fwd.x * trail, pos.y + dir.y * SIDE_GAP - fwd.y * trail, pos.z)
+    local apart = math.abs(f.side)
+    local spot = vector3(pos.x + dir.x * apart - fwd.x * trail, pos.y + dir.y * apart - fwd.y * trail, pos.z)
     local behind = (spot.x - me.x) * fwd.x + (spot.y - me.y) * fwd.y
     local soon = behind + (f.partnerSpeed - (vm.x * fwd.x + vm.y * fwd.y)) * LOOK_S
     -- running goes by the whole way to the spot (a turn puts it ahead and to the side at once), not only along
@@ -519,12 +526,7 @@ local function check(now)
         return Follow.stop()
     end
     if f.lock then
-        if not roomBeside(f) then return Follow.stop() end
-        if f.walkClip and not IsEntityPlayingAnim(cache.ped, gaitDict(), f.walkClip, 3) then
-            local clip = f.walkClip
-            f.walkClip = nil
-            setGait(f, clip)
-        end
+        if PedScale(cache.ped) ~= PedScale(f.ped) or not roomBeside(f) then return Follow.stop() end
     end
     -- both walking along with each other (their signals crossed on the way): the higher server id stops
     if followsMe[f.sid] and cache.serverId > f.sid then return Follow.stop() end
@@ -535,7 +537,7 @@ local function check(now)
     f.stillSince = f.stillSince or now
     if now - f.stillSince < STOP_MS then return end
     Follow.stop()
-    local spot = GetOffsetFromEntityInWorldCoords(f.ped, f.side, 0.0, 0.0)
+    local spot = Beside(f.ped, f.side)
     local off = #(spot.xy - GetEntityCoords(cache.ped).xy)
     if off > STEP_BACK then
         TaskGoStraightToCoord(cache.ped, spot.x, spot.y, spot.z, 1.0, STEP_BACK_MS, GetEntityHeading(f.ped), 0.1)
@@ -625,6 +627,6 @@ end)
 
 AddEventHandler("onResourceStop", function(resource)
     if resource ~= cache.resource or not following then return end
-    unlock(following)
+    unlock(following, nil, true)
     releaseGait()
 end)
