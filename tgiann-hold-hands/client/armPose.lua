@@ -51,7 +51,7 @@ local function wanted()
     local r, l = Links:mySlot(Hand.RIGHT), Links:mySlot(Hand.LEFT)
     local face = Links:facePartner()
     if face then
-        if r.h ~= Hand.LEFT or l.h ~= Hand.RIGHT then return nil end
+        if not r or not l or r.h ~= Hand.LEFT or l.h ~= Hand.RIGHT then return nil end
         return cache.serverId < face and "hold_ff_a" or "hold_ff_b"
     end
     -- (a partner looking away from me: the hand shows as let go, render.lua)

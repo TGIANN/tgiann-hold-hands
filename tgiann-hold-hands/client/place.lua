@@ -16,7 +16,8 @@ function Place.clear(from, to)
     local handle = StartExpensiveSynchronousShapeTestLosProbe(from.x, from.y, from.z, to.x, to.y, to.z, SIGHT_FLAGS, cache.ped, 4)
     local status, hit = GetShapeTestResult(handle)
     -- (a test that did not finish counts as blocked)
-    return status == 2 and hit ~= 1 and hit ~= true
+    -- hit is a boolean: the manifest sets use_experimental_fxv2_oal (0 / 1 without it)
+    return status == 2 and not hit
 end
 
 ---Ground under a ped origin at `spot`, at standing height
